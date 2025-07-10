@@ -1,0 +1,18 @@
+# Core dependencies
+opencv-python
+numpy
+scipy
+PyYAML
+matplotlib
+loguru
+colorlog
+# For future YOLOv11 integration (placeholder)
+torch
+torchvision
+# For Hungarian algorithm
+scikit-learn
+# For Kalman filter
+filterpy
+tqdm
+mediapipe
+scikit-image 

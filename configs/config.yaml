@@ -1,0 +1,23 @@
+# Example configuration for player re-identification system
+
+detection:
+  confidence_threshold: 0.5
+  nms_threshold: 0.4
+
+features:
+  visual_weight: 0.4
+  spatial_weight: 0.2
+  temporal_weight: 0.2
+  texture_weight: 0.2
+  pose_weight: 0.2
+
+matching:
+  max_distance: 0.7
+  use_hungarian: true
+  coarse_distance: 100
+
+tracking:
+  kalman:
+    process_noise: 1e-2
+    measurement_noise: 1e-1
+    initial_covariance: 1.0 
