@@ -164,6 +164,9 @@ class PlayerFeatureExtractor:
         features.update(self.extract_texture_features(player_crop))
         features.update(self.extract_pose_features(player_crop))
         features.update(self.extract_spatial_features(bbox, metadata.get('frame', {})))
+        # Ensure 'center' is always a numpy array of dtype float32
+        if 'center' in features:
+            features['center'] = np.array(features['center'], dtype=np.float32)
         features.update(self.extract_temporal_features(metadata.get('previous_positions', [])))
         self.logger.info(f"Extracted features for player: {list(features.keys())}")
         return features
@@ -202,6 +205,9 @@ class PlayerFeatureExtractor:
             features.update(self.extract_pose_features(crop))
             # Spatial
             features.update(self.extract_spatial_features(bboxes[i], metadatas[i].get('frame', {})))
+            # Ensure 'center' is always a numpy array of dtype float32
+            if 'center' in features:
+                features['center'] = np.array(features['center'], dtype=np.float32)
             # Temporal
             features.update(self.extract_temporal_features(metadatas[i].get('previous_positions', [])))
             features_list.append(features)
