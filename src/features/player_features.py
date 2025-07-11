@@ -111,6 +111,14 @@ class PlayerFeatureExtractor:
         self.logger.debug(f"Pose features: keypoints shape {keypoints.shape}")
         return {'pose_keypoints': keypoints}
 
+    def _validate_numeric_array(self, arr: np.ndarray, expected_dtype: np.dtype) -> np.ndarray:
+        """Validate and convert array to expected numeric dtype."""
+        if not isinstance(arr, np.ndarray):
+            arr = np.array(arr, dtype=expected_dtype)
+        elif arr.dtype != expected_dtype:
+            arr = arr.astype(expected_dtype)
+        return arr
+
     def extract_spatial_features(self, bbox: List[int], frame_metadata: Dict) -> Dict[str, Any]:
         """
         Compute spatial features from bbox and frame metadata.
@@ -118,14 +126,52 @@ class PlayerFeatureExtractor:
             bbox (List[int]): [x1, y1, x2, y2]
             frame_metadata (Dict): Frame info (e.g., width, height)
         Returns:
-            Dict[str, Any]: {'center': (x, y), 'area': float, 'aspect_ratio': float}
+            Dict[str, Any]: {'center': np.ndarray(x, y), 'area': float, 'aspect_ratio': float}
         """
-        x1, y1, x2, y2 = bbox
-        center = ((x1 + x2) / 2, (y1 + y2) / 2)
-        area = (x2 - x1) * (y2 - y1)
-        aspect_ratio = (x2 - x1) / max((y2 - y1), 1)
-        self.logger.debug(f"Spatial features: center {center}, area {area}, aspect_ratio {aspect_ratio}")
-        return {'center': center, 'area': area, 'aspect_ratio': aspect_ratio}
+        try:
+            # Validate bbox input
+            if not isinstance(bbox, (list, np.ndarray)) or len(bbox) != 4:
+                raise ValueError(f"Invalid bbox format: expected list/array of 4 values, got {type(bbox)} with length {len(bbox) if hasattr(bbox, '__len__') else 'N/A'}")
+
+            # Convert bbox to numpy array with float32 dtype
+            try:
+                bbox_array = self._validate_numeric_array(bbox, np.float32)
+                if not np.all(np.isfinite(bbox_array)):
+                    raise ValueError(f"Invalid bbox values: contains non-finite numbers {bbox_array}")
+                x1, y1, x2, y2 = bbox_array
+            except Exception as e:
+                self.logger.error(f"Error validating bbox: {e}")
+                raise
+            # Calculate center using numpy operations
+            center = np.array([(x1 + x2) / 2, (y1 + y2) / 2], dtype=np.float32)
+            
+            # Validate center coordinates
+            if not np.all(np.isfinite(center)):
+                raise ValueError(f"Invalid center coordinates: {center}")
+            
+            # Ensure correct shape and dtype
+            if center.shape != (2,):
+                raise ValueError(f"Invalid center shape: {center.shape}, expected (2,)")
+            center = self._validate_numeric_array(center, np.float32)
+                
+            # Calculate dimensions using numpy operations
+            dimensions = np.array([x2 - x1, y2 - y1], dtype=np.float32)
+            if np.any(dimensions <= 0):
+                raise ValueError(f"Invalid bbox dimensions: width={dimensions[0]}, height={dimensions[1]}")
+            
+            # Calculate area and aspect ratio using numpy
+            area = np.prod(dimensions, dtype=np.float32)
+            aspect_ratio = dimensions[0] / np.maximum(dimensions[1], np.float32(1.0))
+            
+            self.logger.debug(f"Spatial features: center {center}, dtype={center.dtype}, shape={center.shape}, area {area}, aspect_ratio {aspect_ratio}")
+            return {'center': center, 'area': area, 'aspect_ratio': aspect_ratio}
+        except Exception as e:
+            self.logger.error(f"Error in extract_spatial_features: {e}. Using default values.")
+            return {
+                'center': np.array([0.0, 0.0], dtype=np.float32),
+                'area': 0.0,
+                'aspect_ratio': 1.0
+            }
 
     def extract_temporal_features(self, previous_positions: List[Tuple[int, int]]) -> Dict[str, Any]:
         """
@@ -156,20 +202,89 @@ class PlayerFeatureExtractor:
         Returns:
             Dict[str, Any]: All features merged
         """
-        # Log crop size
-        h, w = player_crop.shape[:2]
-        self.logger.info(f"Player crop size: width={w}, height={h}, bbox={bbox}")
-        features = {}
-        features.update(self.extract_visual_features(player_crop))
-        features.update(self.extract_texture_features(player_crop))
-        features.update(self.extract_pose_features(player_crop))
-        features.update(self.extract_spatial_features(bbox, metadata.get('frame', {})))
-        # Ensure 'center' is always a numpy array of dtype float32
-        if 'center' in features:
-            features['center'] = np.array(features['center'], dtype=np.float32)
-        features.update(self.extract_temporal_features(metadata.get('previous_positions', [])))
-        self.logger.info(f"Extracted features for player: {list(features.keys())}")
-        return features
+        try:
+            # Log crop size
+            h, w = player_crop.shape[:2]
+            self.logger.info(f"Player crop size: width={w}, height={h}, bbox={bbox}")
+            
+            features = {}
+            
+            # Extract all features
+            try:
+                features.update(self.extract_visual_features(player_crop))
+            except Exception as e:
+                self.logger.error(f"Error extracting visual features: {e}")
+                features['histogram'] = np.zeros(512, dtype=np.float32)
+                features['embedding'] = np.zeros(512, dtype=np.float32)
+                
+            try:
+                features.update(self.extract_texture_features(player_crop))
+            except Exception as e:
+                self.logger.error(f"Error extracting texture features: {e}")
+                features['lbp_hist'] = np.zeros(256, dtype=np.float32)
+                features['hog'] = np.zeros(3780, dtype=np.float32)
+                
+            try:
+                features.update(self.extract_pose_features(player_crop))
+            except Exception as e:
+                self.logger.error(f"Error extracting pose features: {e}")
+                features['pose_keypoints'] = np.zeros((17, 2), dtype=np.float32)
+                
+            try:
+                spatial_features = self.extract_spatial_features(bbox, metadata.get('frame', {}))
+                features.update(spatial_features)
+            except Exception as e:
+                self.logger.error(f"Error extracting spatial features: {e}")
+                features['center'] = np.array([0.0, 0.0], dtype=np.float32)
+                features['area'] = 0.0
+                features['aspect_ratio'] = 1.0
+                
+            try:
+                features.update(self.extract_temporal_features(metadata.get('previous_positions', [])))
+            except Exception as e:
+                self.logger.error(f"Error extracting temporal features: {e}")
+                features['velocity'] = (0.0, 0.0)
+                features['motion_magnitude'] = 0.0
+            
+            # Double-check center is float32 array with correct shape
+            if 'center' in features:
+                center = features['center']
+                # Check for string type
+                if isinstance(center, (str, bytes)):
+                    self.logger.error(f"Center is string/bytes: {center} - Replacing with zeros.")
+                    center = np.array([0.0, 0.0], dtype=np.float32)
+                # Check for string/object dtype
+                elif isinstance(center, np.ndarray) and center.dtype.kind in {'U', 'S', 'O'}:
+                    self.logger.error(f"Center has string/object dtype: {center} - Replacing with zeros.")
+                    center = np.array([0.0, 0.0], dtype=np.float32)
+                # Force conversion to float32
+                if not isinstance(center, np.ndarray) or center.dtype != np.float32:
+                    self.logger.warning(f"Center is not float32 array: {center}, type={type(center)}, dtype={getattr(center, 'dtype', None)} - Converting.")
+                    center = np.array(center, dtype=np.float32)
+                # Check shape
+                if center.shape != (2,):
+                    self.logger.error(f"Center has invalid shape: {center.shape} - Replacing with zeros.")
+                    center = np.array([0.0, 0.0], dtype=np.float32)
+                # Check for NaN/Inf
+                if np.any(np.isnan(center)) or np.any(np.isinf(center)):
+                    self.logger.error(f"Center contains NaN/Inf: {center} - Replacing with zeros.")
+                    center = np.array([0.0, 0.0], dtype=np.float32)
+                # Update the features dict with validated center
+                features['center'] = center
+                self.logger.debug(f"Final center: {center}, dtype={center.dtype}, shape={center.shape}")
+            
+            self.logger.info(f"Extracted features for player: {list(features.keys())}")
+            return features
+        except Exception as e:
+            self.logger.error(f"Error in extract_features: {e}. Using default values.")
+            # Return minimal valid features to avoid breaking the pipeline
+            return {
+                'center': np.array([0.0, 0.0], dtype=np.float32),
+                'histogram': np.zeros(512, dtype=np.float32),
+                'embedding': np.zeros(512, dtype=np.float32),
+                'area': 0.0,
+                'aspect_ratio': 1.0
+            }
 
     def extract_features_batch(self, player_crops: List[np.ndarray], bboxes: List[List[int]], metadatas: List[Dict]) -> List[Dict[str, Any]]:
         """
@@ -181,35 +296,81 @@ class PlayerFeatureExtractor:
         Returns:
             List[Dict[str, Any]]: List of feature dicts
         """
-        # Log crop sizes for all players in batch
-        for idx, crop in enumerate(player_crops):
-            h, w = crop.shape[:2]
-            self.logger.info(f"Batch player {idx} crop size: width={w}, height={h}, bbox={bboxes[idx]}")
-        # Visual features (CNN) batched
-        img_tensors = [self.transform(crop) for crop in player_crops]
-        img_batch = torch.stack(img_tensors).to(self.device)
-        with torch.no_grad():
-            embeddings = self.cnn(img_batch).cpu().numpy()
-        features_list = []
-        for i, crop in enumerate(player_crops):
-            features = {}
-            # Visual features
-            hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
-            hist = cv2.calcHist([hsv], [0, 1, 2], None, [8, 8, 8], [0, 180, 0, 256, 0, 256])
-            hist = cv2.normalize(hist, hist).flatten()
-            features['histogram'] = hist
-            features['embedding'] = embeddings[i]
-            # Texture
-            features.update(self.extract_texture_features(crop))
-            # Pose
-            features.update(self.extract_pose_features(crop))
-            # Spatial
-            features.update(self.extract_spatial_features(bboxes[i], metadatas[i].get('frame', {})))
-            # Ensure 'center' is always a numpy array of dtype float32
-            if 'center' in features:
-                features['center'] = np.array(features['center'], dtype=np.float32)
-            # Temporal
-            features.update(self.extract_temporal_features(metadatas[i].get('previous_positions', [])))
-            features_list.append(features)
-        self.logger.info(f"Batch extracted features for {len(features_list)} players.")
-        return features_list 
+        try:
+            # Log crop sizes for all players in batch
+            for idx, crop in enumerate(player_crops):
+                h, w = crop.shape[:2]
+                self.logger.info(f"Batch player {idx} crop size: width={w}, height={h}, bbox={bboxes[idx]}")
+            
+            # Visual features (CNN) batched
+            img_tensors = [self.transform(crop) for crop in player_crops]
+            img_batch = torch.stack(img_tensors).to(self.device)
+            with torch.no_grad():
+                embeddings = self.cnn(img_batch).cpu().numpy()
+                
+            features_list = []
+            for i, crop in enumerate(player_crops):
+                try:
+                    features = {}
+                    # Visual features
+                    hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
+                    hist = cv2.calcHist([hsv], [0, 1, 2], None, [8, 8, 8], [0, 180, 0, 256, 0, 256])
+                    hist = cv2.normalize(hist, hist).flatten()
+                    features['histogram'] = hist
+                    features['embedding'] = embeddings[i]
+                    
+                    # Texture
+                    features.update(self.extract_texture_features(crop))
+                    
+                    # Pose
+                    features.update(self.extract_pose_features(crop))
+                    
+                    # Spatial
+                    spatial_features = self.extract_spatial_features(bboxes[i], metadatas[i].get('frame', {}))
+                    features.update(spatial_features)
+                    
+                    # Double-check center is float32 array with correct shape
+                    if 'center' in features:
+                        center = features['center']
+                        # Check for string type
+                        if isinstance(center, (str, bytes)):
+                            self.logger.error(f"Player {i} center is string/bytes: {center} - Replacing with zeros.")
+                            center = np.array([0.0, 0.0], dtype=np.float32)
+                        # Check for string/object dtype
+                        elif isinstance(center, np.ndarray) and center.dtype.kind in {'U', 'S', 'O'}:
+                            self.logger.error(f"Player {i} center has string/object dtype: {center} - Replacing with zeros.")
+                            center = np.array([0.0, 0.0], dtype=np.float32)
+                        # Force conversion to float32
+                        if not isinstance(center, np.ndarray) or center.dtype != np.float32:
+                            self.logger.warning(f"Player {i} center is not float32 array: {center}, type={type(center)}, dtype={getattr(center, 'dtype', None)} - Converting.")
+                            center = np.array(center, dtype=np.float32)
+                        # Check shape
+                        if center.shape != (2,):
+                            self.logger.error(f"Player {i} center has invalid shape: {center.shape} - Replacing with zeros.")
+                            center = np.array([0.0, 0.0], dtype=np.float32)
+                        # Check for NaN/Inf
+                        if np.any(np.isnan(center)) or np.any(np.isinf(center)):
+                            self.logger.error(f"Player {i} center contains NaN/Inf: {center} - Replacing with zeros.")
+                            center = np.array([0.0, 0.0], dtype=np.float32)
+                        # Update the features dict with validated center
+                        features['center'] = center
+                        self.logger.debug(f"Player {i} final center: {center}, dtype={center.dtype}, shape={center.shape}")
+                    
+                    # Temporal
+                    features.update(self.extract_temporal_features(metadatas[i].get('previous_positions', [])))
+                    features_list.append(features)
+                except Exception as e:
+                    self.logger.error(f"Error processing player {i}: {e}. Skipping.")
+                    # Add a placeholder with valid center to avoid breaking the pipeline
+                    features_list.append({
+                        'center': np.array([0.0, 0.0], dtype=np.float32),
+                        'histogram': np.zeros(512, dtype=np.float32),
+                        'embedding': np.zeros(512, dtype=np.float32)
+                    })
+            
+            self.logger.info(f"Batch extracted features for {len(features_list)} players.")
+            return features_list
+        except Exception as e:
+            self.logger.error(f"Error in extract_features_batch: {e}")
+            # Return empty list to avoid breaking the pipeline
+            return []

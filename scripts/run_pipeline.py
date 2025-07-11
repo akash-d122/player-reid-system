@@ -115,6 +115,39 @@ def main():
                 feats2 = []
                 matches = []
             # Tracking (use cam1 detections)
+            # Debug log all features before tracking
+            logger.info(f"Frame {frame_idx}: About to update tracker with {len(feats1)} features")
+            for i, feat in enumerate(feats1):
+                if 'center' in feat:
+                    center_val = feat['center']
+                    logger.info(f"Frame {frame_idx}, Feature {i} center: {center_val}, type={type(center_val)}, dtype={getattr(center_val, 'dtype', None)}")
+                    # Check if center is a string or has string dtype
+                    if isinstance(center_val, str) or (hasattr(center_val, 'dtype') and center_val.dtype.kind == 'U'):
+                        logger.error(f"Frame {frame_idx}, Feature {i} has string center: {center_val}. Converting to float32 array.")
+                        # Fix the center value before passing to tracker
+                        try:
+                            # Try to convert string to float array
+                            if isinstance(center_val, str):
+                                # Parse string representation of array
+                                if '[' in center_val and ']' in center_val:
+                                    # Try to extract values from string like '[x y]'
+                                    vals = center_val.strip('[]').split()
+                                    if len(vals) == 2:
+                                        feat['center'] = np.array([float(vals[0]), float(vals[1])], dtype=np.float32)
+                                    else:
+                                        feat['center'] = np.array([0.0, 0.0], dtype=np.float32)
+                                else:
+                                    feat['center'] = np.array([0.0, 0.0], dtype=np.float32)
+                            elif hasattr(center_val, 'dtype') and center_val.dtype.kind == 'U':
+                                # Convert string array to float32
+                                feat['center'] = np.array([0.0, 0.0], dtype=np.float32)
+                        except Exception as e:
+                            logger.error(f"Frame {frame_idx}, Failed to convert string center: {e}")
+                            feat['center'] = np.array([0.0, 0.0], dtype=np.float32)
+                        logger.info(f"Frame {frame_idx}, Feature {i} center after conversion: {feat['center']}, dtype={feat['center'].dtype}")
+                else:
+                    logger.warning(f"Frame {frame_idx}, Feature {i} has no 'center' field")
+            
             try:
                 tracks = tracker.update(feats1)
             except Exception as e:
@@ -147,4 +180,4 @@ def main():
     logger.info(f"Final evaluation summary: {summary}")
 
 if __name__ == "__main__":
-    main() 
+    main()

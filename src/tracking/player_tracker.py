@@ -55,16 +55,62 @@ class Track:
     def update(self, center: np.ndarray, logger=None):
         self._enforce_state_types(logger)
         try:
+            # Check for string type before conversion
+            if isinstance(center, (str, bytes)):
+                if logger:
+                    logger.error(f"Track {self.track_id} update received string/bytes center: {center} - Replacing with zeros.")
+                center = [0.0, 0.0]
+            elif isinstance(center, np.ndarray) and center.dtype.kind in {'U', 'S', 'O'}:
+                if logger:
+                    logger.error(f"Track {self.track_id} update received center with string/object dtype: {center} - Replacing with zeros.")
+                center = [0.0, 0.0]
+            
+            # Convert to float32 array
             center = np.array(center, dtype=np.float32)
+            
+            # Check for invalid shape or values
+            if center.shape != (2,) or np.any(np.isnan(center)) or np.any(np.isinf(center)):
+                if logger:
+                    logger.error(f"Track {self.track_id} update received invalid center: shape={center.shape}, contains NaN/Inf={np.any(np.isnan(center)) or np.any(np.isinf(center))} - Replacing with zeros.")
+                center = np.array([0.0, 0.0], dtype=np.float32)
+            
+            # Log the center before update
+            if logger:
+                logger.debug(f"Track {self.track_id} updating with center: {center}, dtype={center.dtype}")
+            
+            # Update the Kalman filter
             self.kf.update(center)
             self.time_since_update = 0
             self.active = True
         except Exception as e:
             if logger:
                 logger.error(f"Track {self.track_id} Kalman update failed: {e}")
+                logger.error(f"Center value: {center}, type: {type(center)}, dtype: {getattr(center, 'dtype', None)}")
+                logger.error(f"Kalman state: x={self.kf.x}, P={self.kf.P}, F={self.kf.F}, Q={self.kf.Q}")
 
     def get_center(self):
-        return self.kf.x[:2].reshape(-1)
+        try:
+            # Ensure the state vector is float32
+            if not isinstance(self.kf.x, np.ndarray) or self.kf.x.dtype != np.float32:
+                self.kf.x = np.array(self.kf.x, dtype=np.float32)
+            
+            # Extract and reshape the center coordinates
+            center = self.kf.x[:2].reshape(-1)
+            
+            # Ensure the result is a float32 array with shape (2,)
+            if center.shape != (2,):
+                center = np.array([0.0, 0.0], dtype=np.float32)
+            elif center.dtype != np.float32:
+                center = center.astype(np.float32)
+            
+            # Check for NaN or Inf values
+            if np.any(np.isnan(center)) or np.any(np.isinf(center)):
+                center = np.array([0.0, 0.0], dtype=np.float32)
+                
+            return center
+        except Exception as e:
+            # Return zeros if any error occurs
+            return np.array([0.0, 0.0], dtype=np.float32)
 
 class PlayerTracker:
     """
@@ -139,11 +185,32 @@ class PlayerTracker:
         if detections is None:
             self.logger.error("Detections input is None. Skipping update.")
             return []
+        
+        # Debug log all detections to identify potential issues
+        self.logger.debug(f"Received {len(detections)} detections for update")
+        for i, det in enumerate(detections):
+            self.logger.debug(f"Detection {i} keys: {list(det.keys())}")
+            if 'center' in det:
+                center_val = det['center']
+                self.logger.debug(f"Detection {i} center: {center_val}, type={type(center_val)}, dtype={getattr(center_val, 'dtype', None)}")
+                # Check if center is a string or has string dtype
+                if isinstance(center_val, str) or (hasattr(center_val, 'dtype') and center_val.dtype.kind == 'U'):
+                    self.logger.error(f"Detection {i} has string center: {center_val}. This will cause dtype mismatch.")
+
         valid_detections = []
         for i, det in enumerate(detections):
             self.logger.debug(f"Detection {i} dict: {det}")
             center = det.get('center', None)
             self.logger.debug(f"Detection {i} center: value={center}, type={type(center)}")
+            
+            # Extra check for string type center before conversion
+            if isinstance(center, str):
+                self.logger.error(f"Detection {i} has string center value: '{center}'. Converting to zeros.")
+                center = [0.0, 0.0]
+            elif isinstance(center, np.ndarray) and center.dtype.kind == 'U':
+                self.logger.error(f"Detection {i} has string array center: {center}. Converting to zeros.")
+                center = [0.0, 0.0]
+                
             # Convert to float32 numpy array, or replace with dummy if invalid
             try:
                 arr = np.array(center, dtype=np.float32)
@@ -160,14 +227,40 @@ class PlayerTracker:
             return []
         det_centers = np.array([d['center'] for d in valid_detections], dtype=np.float32)
         # --- Type and value checks for track centers ---
-        track_centers = np.array([t.get_center() for t in self.tracks], dtype=np.float32) if self.tracks else np.empty((0, 2), dtype=np.float32)
-        for idx, c in enumerate(track_centers):
-            if isinstance(c, (str, bytes)) or (isinstance(c, np.ndarray) and c.dtype.kind in {'U', 'S', 'O'}):
-                self.logger.error(f"Track {idx} center has string/object dtype: {c} (type: {type(c)}) - Skipping track.")
+        # First get all centers and check each one individually
+        track_centers_list = []
+        for idx, t in enumerate(self.tracks):
+            try:
+                center = t.get_center()
+                # Check for string type before adding to list
+                if isinstance(center, (str, bytes)):
+                    self.logger.error(f"Track {idx} center is string/bytes: {center} - Replacing with zeros.")
+                    center = np.array([0.0, 0.0], dtype=np.float32)
+                    self.tracks[idx].active = False
+                elif isinstance(center, np.ndarray) and center.dtype.kind in {'U', 'S', 'O'}:
+                    self.logger.error(f"Track {idx} center has string/object dtype: {center} - Replacing with zeros.")
+                    center = np.array([0.0, 0.0], dtype=np.float32)
+                    self.tracks[idx].active = False
+                # Force conversion to float32
+                center = np.array(center, dtype=np.float32)
+                if center.shape != (2,):
+                    self.logger.error(f"Track {idx} center has invalid shape: {center.shape} - Replacing with zeros.")
+                    center = np.array([0.0, 0.0], dtype=np.float32)
+                    self.tracks[idx].active = False
+                track_centers_list.append(center)
+            except Exception as e:
+                self.logger.error(f"Error getting center for track {idx}: {e} - Replacing with zeros.")
+                track_centers_list.append(np.array([0.0, 0.0], dtype=np.float32))
                 self.tracks[idx].active = False
-                continue
-            if c.shape != (2,) or not np.issubdtype(c.dtype, np.floating):
-                self.logger.error(f"Track {idx} center has invalid shape/type: {c.shape}, dtype: {c.dtype}, value: {c}")
+        
+        # Now create the track_centers array from the validated list
+        track_centers = np.array(track_centers_list, dtype=np.float32) if track_centers_list else np.empty((0, 2), dtype=np.float32)
+        self.logger.debug(f"Track centers array shape: {track_centers.shape}, dtype: {track_centers.dtype}")
+        
+        # Final check on the array
+        for idx, c in enumerate(track_centers):
+            if not np.issubdtype(c.dtype, np.floating):
+                self.logger.error(f"Track {idx} center still has invalid dtype after conversion: {c.dtype}, value: {c}")
         # Log all tracks before update
         for j, trk in enumerate(self.tracks):
             self.logger.debug(f"Track {j} dict: {trk.__dict__ if hasattr(trk, '__dict__') else trk}")
@@ -195,9 +288,12 @@ class PlayerTracker:
         # Predict all tracks
         for track in self.tracks:
             try:
-                self.logger.debug(f"Before predict: track {track.track_id} kf.x={track.kf.x}, P={track.kf.P}")
+                self.logger.debug(f"Before predict: track {track.track_id} kf.x={track.kf.x}, type={type(track.kf.x)}, dtype={getattr(track.kf.x, 'dtype', None)}, repr={repr(track.kf.x)}")
+                self.logger.debug(f"Before predict: track {track.track_id} kf.P={track.kf.P}, type={type(track.kf.P)}, dtype={getattr(track.kf.P, 'dtype', None)}, repr={repr(track.kf.P)}")
+                self.logger.debug(f"Before predict: track {track.track_id} kf.F={track.kf.F}, type={type(track.kf.F)}, dtype={getattr(track.kf.F, 'dtype', None)}, repr={repr(track.kf.F)}")
+                self.logger.debug(f"Before predict: track {track.track_id} kf.Q={track.kf.Q}, type={type(track.kf.Q)}, dtype={getattr(track.kf.Q, 'dtype', None)}, repr={repr(track.kf.Q)}")
                 track.kf.predict()
-                self.logger.debug(f"After predict: track {track.track_id} kf.x={track.kf.x}, P={track.kf.P}")
+                self.logger.debug(f"After predict: track {track.track_id} kf.x={track.kf.x}, kf.P={track.kf.P}")
             except Exception as e:
                 self.logger.error(f"Kalman predict failed for track {track.track_id}: {e}\n{traceback.format_exc()}\nState: x={track.kf.x}, P={track.kf.P}, F={track.kf.F}, Q={track.kf.Q}")
                 continue
@@ -214,13 +310,37 @@ class PlayerTracker:
                 d_idx = np.argmin(dists[t_idx])
                 if d_idx not in assigned_dets and dists[t_idx, d_idx] < 50:  # 50 px threshold
                     try:
-                        z = np.array(det_centers[d_idx], dtype=np.float32)
+                        # Get the detection center and ensure it's a float32 array
+                        det_center = det_centers[d_idx]
+                        # Extra check for string type
+                        if isinstance(det_center, (str, bytes)) or (isinstance(det_center, np.ndarray) and det_center.dtype.kind in {'U', 'S', 'O'}):
+                            self.logger.error(f"Detection center for track {t.track_id} has string/bytes type: {det_center} - Replacing with zeros.")
+                            det_center = np.array([0.0, 0.0], dtype=np.float32)
+                        
+                        # Convert to float32 array and check for validity
+                        z = np.array(det_center, dtype=np.float32)
+                        if z.shape != (2,) or np.any(np.isnan(z)) or np.any(np.isinf(z)):
+                            self.logger.error(f"Invalid measurement for track {t.track_id}: shape={z.shape}, contains NaN/Inf={np.any(np.isnan(z)) or np.any(np.isinf(z))} - Replacing with zeros.")
+                            z = np.array([0.0, 0.0], dtype=np.float32)
+                        
+                        # Final safety check
                         z = self._check_and_fix_array(z, f"update measurement z for track {t.track_id}", expected_shape=(2,))
-                        self.logger.debug(f"Before update: track {t.track_id} kf.x={t.kf.x}, P={t.kf.P}, z={z}")
+                        
+                        # Log all relevant information
+                        self.logger.debug(f"Before update: track {t.track_id} kf.x={t.kf.x}, type={type(t.kf.x)}, dtype={getattr(t.kf.x, 'dtype', None)}, repr={repr(t.kf.x)}")
+                        self.logger.debug(f"Before update: track {t.track_id} kf.P={t.kf.P}, type={type(t.kf.P)}, dtype={getattr(t.kf.P, 'dtype', None)}, repr={repr(t.kf.P)}")
+                        self.logger.debug(f"Before update: track {t.track_id} kf.F={t.kf.F}, type={type(t.kf.F)}, dtype={getattr(t.kf.F, 'dtype', None)}, repr={repr(t.kf.F)}")
+                        self.logger.debug(f"Before update: track {t.track_id} kf.Q={t.kf.Q}, type={type(t.kf.Q)}, dtype={getattr(t.kf.Q, 'dtype', None)}, repr={repr(t.kf.Q)}")
+                        self.logger.debug(f"Before update: track {t.track_id} measurement z={z}, type={type(z)}, dtype={getattr(z, 'dtype', None)}, repr={repr(z)}")
+                        
+                        # Ensure all Kalman filter matrices are float32
+                        t._enforce_state_types(self.logger)
+                        
+                        # Update the Kalman filter
                         t.kf.update(z)
-                        self.logger.debug(f"After update: track {t.track_id} kf.x={t.kf.x}, P={t.kf.P}")
+                        self.logger.debug(f"After update: track {t.track_id} kf.x={t.kf.x}, kf.P={t.kf.P}")
                     except Exception as e:
-                        self.logger.error(f"Kalman update failed for track {t.track_id}: {e}\n{traceback.format_exc()}\nState: x={t.kf.x}, P={t.kf.P}, z={z}")
+                        self.logger.error(f"Kalman update failed for track {t.track_id}: {e}\n{traceback.format_exc()}\nState: x={t.kf.x}, P={t.kf.P}, F={t.kf.F}, Q={t.kf.Q}, z={z}")
                         continue
                     assigned_tracks.add(t_idx)
                     assigned_dets.add(d_idx)
@@ -237,13 +357,37 @@ class PlayerTracker:
                         continue
                     if not track.active and np.linalg.norm(t_center - center) < 50:
                         try:
-                            z = np.array(center, dtype=np.float32)
+                            # Get the detection center and ensure it's a float32 array
+                            det_center = center
+                            # Extra check for string type
+                            if isinstance(det_center, (str, bytes)) or (isinstance(det_center, np.ndarray) and det_center.dtype.kind in {'U', 'S', 'O'}):
+                                self.logger.error(f"Detection center for inactive track {track.track_id} has string/bytes type: {det_center} - Replacing with zeros.")
+                                det_center = np.array([0.0, 0.0], dtype=np.float32)
+                            
+                            # Convert to float32 array and check for validity
+                            z = np.array(det_center, dtype=np.float32)
+                            if z.shape != (2,) or np.any(np.isnan(z)) or np.any(np.isinf(z)):
+                                self.logger.error(f"Invalid measurement for inactive track {track.track_id}: shape={z.shape}, contains NaN/Inf={np.any(np.isnan(z)) or np.any(np.isinf(z))} - Replacing with zeros.")
+                                z = np.array([0.0, 0.0], dtype=np.float32)
+                            
+                            # Final safety check
                             z = self._check_and_fix_array(z, f"update measurement z for track {track.track_id}", expected_shape=(2,))
-                            self.logger.debug(f"Before update: track {track.track_id} kf.x={track.kf.x}, P={track.kf.P}, z={z}")
+                            
+                            # Log all relevant information
+                            self.logger.debug(f"Before update: track {track.track_id} kf.x={track.kf.x}, type={type(track.kf.x)}, dtype={getattr(track.kf.x, 'dtype', None)}, repr={repr(track.kf.x)}")
+                            self.logger.debug(f"Before update: track {track.track_id} kf.P={track.kf.P}, type={type(track.kf.P)}, dtype={getattr(track.kf.P, 'dtype', None)}, repr={repr(track.kf.P)}")
+                            self.logger.debug(f"Before update: track {track.track_id} kf.F={track.kf.F}, type={type(track.kf.F)}, dtype={getattr(track.kf.F, 'dtype', None)}, repr={repr(track.kf.F)}")
+                            self.logger.debug(f"Before update: track {track.track_id} kf.Q={track.kf.Q}, type={type(track.kf.Q)}, dtype={getattr(track.kf.Q, 'dtype', None)}, repr={repr(track.kf.Q)}")
+                            self.logger.debug(f"Before update: track {track.track_id} measurement z={z}, type={type(z)}, dtype={getattr(z, 'dtype', None)}, repr={repr(z)}")
+                            
+                            # Ensure all Kalman filter matrices are float32
+                            track._enforce_state_types(self.logger)
+                            
+                            # Update the Kalman filter
                             track.kf.update(z)
-                            self.logger.debug(f"After update: track {track.track_id} kf.x={track.kf.x}, P={track.kf.P}")
+                            self.logger.debug(f"After update: track {track.track_id} kf.x={track.kf.x}, kf.P={track.kf.P}")
                         except Exception as e:
-                            self.logger.error(f"Kalman update failed for track {track.track_id}: {e}\n{traceback.format_exc()}\nState: x={track.kf.x}, P={track.kf.P}, z={z}")
+                            self.logger.error(f"Kalman update failed for track {track.track_id}: {e}\n{traceback.format_exc()}\nState: x={track.kf.x}, P={track.kf.P}, F={track.kf.F}, Q={track.kf.Q}, z={z}")
                             continue
                         track.active = True
                         track.time_since_update = 0
@@ -274,4 +418,4 @@ class PlayerTracker:
 
     def _load_config(self, config_path: str) -> dict:
         with open(config_path, 'r') as f:
-            return yaml.safe_load(f) 
+            return yaml.safe_load(f)
