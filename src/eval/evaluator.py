@@ -3,11 +3,12 @@ import time
 import csv
 from typing import List, Dict, Any, Optional
 from collections import defaultdict
+from .mot_metrics import MOTMetrics
 
 class Evaluator:
     """
     Evaluates player re-identification performance: ID accuracy, switches, FPs, FPS, etc.
-    Logs and saves metrics to CSV.
+    Logs and saves metrics to CSV. Now includes comprehensive MOT metrics.
     """
     def __init__(self, output_csv: str = "experiments/metrics.csv"):
         self.logger = logging.getLogger(self.__class__.__name__)
@@ -20,6 +21,9 @@ class Evaluator:
         self.total_tracks = 0
         self.false_positives = 0
         self.false_negatives = 0
+        
+        # Initialize comprehensive MOT metrics
+        self.mot_metrics = MOTMetrics("experiments")
 
     def update(self, frame_idx: int, tracks: List[Dict[str, Any]], gt_ids: Optional[List[int]] = None):
         """
@@ -31,6 +35,7 @@ class Evaluator:
         """
         t0 = time.time()
         track_ids = [t['track_id'] for t in tracks]
+        
         # ID switches (if ground truth provided)
         id_switch = 0
         if gt_ids is not None:
@@ -40,11 +45,13 @@ class Evaluator:
                 self.prev_id_assignments[tid] = gid
         self.id_switches += id_switch
         self.total_tracks += len(track_ids)
+        
         # False positives/negatives (if ground truth provided)
         fp = max(0, len(track_ids) - (len(gt_ids) if gt_ids else 0))
         fn = max(0, (len(gt_ids) if gt_ids else 0) - len(track_ids))
         self.false_positives += fp
         self.false_negatives += fn
+        
         t1 = time.time()
         self.frame_times.append(t1 - t0)
         self.metrics.append({
@@ -55,6 +62,10 @@ class Evaluator:
             'false_negatives': fn,
             'frame_time': t1 - t0
         })
+        
+        # Update MOT metrics
+        self.mot_metrics.update_from_tracks(frame_idx, tracks)
+        
         self.logger.info(f"Frame {frame_idx}: tracks={len(track_ids)}, id_switches={id_switch}, fp={fp}, fn={fn}, time={t1-t0:.3f}s")
 
     def summarize(self):
@@ -79,4 +90,16 @@ class Evaluator:
             writer.writeheader()
             for m in self.metrics:
                 writer.writerow(m)
-        self.logger.info(f"Saved metrics to {self.output_csv}") 
+        self.logger.info(f"Saved metrics to {self.output_csv}")
+        
+        # Save comprehensive MOT metrics
+        mot_summary = self.mot_metrics.save_metrics("comprehensive_mot_metrics.csv")
+        self.logger.info(f"Saved comprehensive MOT metrics")
+        
+    def get_mot_metrics(self) -> Dict[str, float]:
+        """Get comprehensive MOT metrics."""
+        return self.mot_metrics.calculate_metrics()
+        
+    def print_mot_summary(self):
+        """Print comprehensive MOT metrics summary."""
+        self.mot_metrics.print_summary() 

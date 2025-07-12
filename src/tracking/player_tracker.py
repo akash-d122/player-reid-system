@@ -18,9 +18,9 @@ class Track:
                               [0, 0, 0, 1]], dtype=np.float32)
         self.kf.H = np.array([[1, 0, 0, 0],
                               [0, 1, 0, 0]], dtype=np.float32)
-        self.kf.R = np.eye(2, dtype=np.float32) * kf_params['measurement_noise']
-        self.kf.P = np.eye(4, dtype=np.float32) * kf_params['initial_covariance']
-        self.kf.Q = np.eye(4, dtype=np.float32) * kf_params['process_noise']
+        self.kf.R = np.eye(2, dtype=np.float32) * float(kf_params['measurement_noise'])
+        self.kf.P = np.eye(4, dtype=np.float32) * float(kf_params['initial_covariance'])
+        self.kf.Q = np.eye(4, dtype=np.float32) * float(kf_params['process_noise'])
         self.kf.x = np.zeros((4, 1), dtype=np.float32)
         self.kf.x[:2] = np.array(initial_center, dtype=np.float32).reshape(2, 1)
         self.kf.x[2:] = 0
@@ -36,8 +36,6 @@ class Track:
             self.kf.R = self.kf.R.astype(np.float32)
             self.kf.P = self.kf.P.astype(np.float32)
             self.kf.Q = self.kf.Q.astype(np.float32)
-            if logger:
-                logger.debug(f"Track {self.track_id} Kalman state dtypes: x={self.kf.x.dtype}, F={self.kf.F.dtype}, H={self.kf.H.dtype}, R={self.kf.R.dtype}, P={self.kf.P.dtype}, Q={self.kf.Q.dtype}")
         except Exception as e:
             if logger:
                 logger.error(f"Track {self.track_id} failed dtype enforcement: {e}")
@@ -76,7 +74,7 @@ class Track:
             
             # Log the center before update
             if logger:
-                logger.debug(f"Track {self.track_id} updating with center: {center}, dtype={center.dtype}")
+                logger.debug(f"Track {self.track_id} updating with center: {center}")
             
             # Update the Kalman filter
             self.kf.update(center)
@@ -131,7 +129,6 @@ class PlayerTracker:
         self.next_id = 1
 
     def _check_and_fix_array(self, arr, name, expected_shape=None):
-        self.logger.debug(f"Kalman check: {name}: repr={repr(arr)}, type={type(arr)}, dtype={getattr(arr, 'dtype', None)}")
         # Check for string dtype or object
         if hasattr(arr, 'dtype') and (arr.dtype.kind == 'U' or arr.dtype.kind == 'O'):
             self.logger.error(f"Kalman check: {name} has invalid dtype {arr.dtype}, replacing with zeros. Value: {arr}")
@@ -156,7 +153,6 @@ class PlayerTracker:
         return arr
 
     def _safe_float32(self, arr, name, expected_shape=None):
-        self.logger.debug(f"Final Kalman entry check: {name}: repr={repr(arr)}, type={type(arr)}, dtype={getattr(arr, 'dtype', None)}")
         arr = np.asarray(arr)
         if arr.dtype.kind in ('U', 'O') or np.any([isinstance(x, str) for x in arr.flat]):
             self.logger.error(f"Final Kalman entry: {name} has invalid dtype {arr.dtype}, replacing with zeros. Value: {arr}")
@@ -192,7 +188,7 @@ class PlayerTracker:
             self.logger.debug(f"Detection {i} keys: {list(det.keys())}")
             if 'center' in det:
                 center_val = det['center']
-                self.logger.debug(f"Detection {i} center: {center_val}, type={type(center_val)}, dtype={getattr(center_val, 'dtype', None)}")
+                self.logger.debug(f"Detection {i} center: {center_val}")
                 # Check if center is a string or has string dtype
                 if isinstance(center_val, str) or (hasattr(center_val, 'dtype') and center_val.dtype.kind == 'U'):
                     self.logger.error(f"Detection {i} has string center: {center_val}. This will cause dtype mismatch.")
@@ -201,7 +197,7 @@ class PlayerTracker:
         for i, det in enumerate(detections):
             self.logger.debug(f"Detection {i} dict: {det}")
             center = det.get('center', None)
-            self.logger.debug(f"Detection {i} center: value={center}, type={type(center)}")
+            self.logger.debug(f"Detection {i} center: value={center}")
             
             # Extra check for string type center before conversion
             if isinstance(center, str):
@@ -265,7 +261,7 @@ class PlayerTracker:
         for j, trk in enumerate(self.tracks):
             self.logger.debug(f"Track {j} dict: {trk.__dict__ if hasattr(trk, '__dict__') else trk}")
             center = getattr(trk, 'center', None)
-            self.logger.debug(f"Track {j} center: value={center}, type={type(center)}")
+            self.logger.debug(f"Track {j} center: value={center}")
             try:
                 arr = np.array(center, dtype=np.float32)
                 if arr.shape != (2,) or np.any(np.isnan(arr)):
@@ -288,10 +284,10 @@ class PlayerTracker:
         # Predict all tracks
         for track in self.tracks:
             try:
-                self.logger.debug(f"Before predict: track {track.track_id} kf.x={track.kf.x}, type={type(track.kf.x)}, dtype={getattr(track.kf.x, 'dtype', None)}, repr={repr(track.kf.x)}")
-                self.logger.debug(f"Before predict: track {track.track_id} kf.P={track.kf.P}, type={type(track.kf.P)}, dtype={getattr(track.kf.P, 'dtype', None)}, repr={repr(track.kf.P)}")
-                self.logger.debug(f"Before predict: track {track.track_id} kf.F={track.kf.F}, type={type(track.kf.F)}, dtype={getattr(track.kf.F, 'dtype', None)}, repr={repr(track.kf.F)}")
-                self.logger.debug(f"Before predict: track {track.track_id} kf.Q={track.kf.Q}, type={type(track.kf.Q)}, dtype={getattr(track.kf.Q, 'dtype', None)}, repr={repr(track.kf.Q)}")
+                self.logger.debug(f"Before predict: track {track.track_id} kf.x={track.kf.x}")
+                self.logger.debug(f"Before predict: track {track.track_id} kf.P={track.kf.P}")
+                self.logger.debug(f"Before predict: track {track.track_id} kf.F={track.kf.F}")
+                self.logger.debug(f"Before predict: track {track.track_id} kf.Q={track.kf.Q}")
                 track.kf.predict()
                 self.logger.debug(f"After predict: track {track.track_id} kf.x={track.kf.x}, kf.P={track.kf.P}")
             except Exception as e:
@@ -327,11 +323,11 @@ class PlayerTracker:
                         z = self._check_and_fix_array(z, f"update measurement z for track {t.track_id}", expected_shape=(2,))
                         
                         # Log all relevant information
-                        self.logger.debug(f"Before update: track {t.track_id} kf.x={t.kf.x}, type={type(t.kf.x)}, dtype={getattr(t.kf.x, 'dtype', None)}, repr={repr(t.kf.x)}")
-                        self.logger.debug(f"Before update: track {t.track_id} kf.P={t.kf.P}, type={type(t.kf.P)}, dtype={getattr(t.kf.P, 'dtype', None)}, repr={repr(t.kf.P)}")
-                        self.logger.debug(f"Before update: track {t.track_id} kf.F={t.kf.F}, type={type(t.kf.F)}, dtype={getattr(t.kf.F, 'dtype', None)}, repr={repr(t.kf.F)}")
-                        self.logger.debug(f"Before update: track {t.track_id} kf.Q={t.kf.Q}, type={type(t.kf.Q)}, dtype={getattr(t.kf.Q, 'dtype', None)}, repr={repr(t.kf.Q)}")
-                        self.logger.debug(f"Before update: track {t.track_id} measurement z={z}, type={type(z)}, dtype={getattr(z, 'dtype', None)}, repr={repr(z)}")
+                        self.logger.debug(f"Before update: track {t.track_id} kf.x={t.kf.x}")
+                        self.logger.debug(f"Before update: track {t.track_id} kf.P={t.kf.P}")
+                        self.logger.debug(f"Before update: track {t.track_id} kf.F={t.kf.F}")
+                        self.logger.debug(f"Before update: track {t.track_id} kf.Q={t.kf.Q}")
+                        self.logger.debug(f"Before update: track {t.track_id} measurement z={z}")
                         
                         # Ensure all Kalman filter matrices are float32
                         t._enforce_state_types(self.logger)
@@ -374,11 +370,11 @@ class PlayerTracker:
                             z = self._check_and_fix_array(z, f"update measurement z for track {track.track_id}", expected_shape=(2,))
                             
                             # Log all relevant information
-                            self.logger.debug(f"Before update: track {track.track_id} kf.x={track.kf.x}, type={type(track.kf.x)}, dtype={getattr(track.kf.x, 'dtype', None)}, repr={repr(track.kf.x)}")
-                            self.logger.debug(f"Before update: track {track.track_id} kf.P={track.kf.P}, type={type(track.kf.P)}, dtype={getattr(track.kf.P, 'dtype', None)}, repr={repr(track.kf.P)}")
-                            self.logger.debug(f"Before update: track {track.track_id} kf.F={track.kf.F}, type={type(track.kf.F)}, dtype={getattr(track.kf.F, 'dtype', None)}, repr={repr(track.kf.F)}")
-                            self.logger.debug(f"Before update: track {track.track_id} kf.Q={track.kf.Q}, type={type(track.kf.Q)}, dtype={getattr(track.kf.Q, 'dtype', None)}, repr={repr(track.kf.Q)}")
-                            self.logger.debug(f"Before update: track {track.track_id} measurement z={z}, type={type(z)}, dtype={getattr(z, 'dtype', None)}, repr={repr(z)}")
+                            self.logger.debug(f"Before update: track {track.track_id} kf.x={track.kf.x}")
+                            self.logger.debug(f"Before update: track {track.track_id} kf.P={track.kf.P}")
+                            self.logger.debug(f"Before update: track {track.track_id} kf.F={track.kf.F}")
+                            self.logger.debug(f"Before update: track {track.track_id} kf.Q={track.kf.Q}")
+                            self.logger.debug(f"Before update: track {track.track_id} measurement z={z}")
                             
                             # Ensure all Kalman filter matrices are float32
                             track._enforce_state_types(self.logger)

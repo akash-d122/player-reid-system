@@ -11,6 +11,12 @@ from src.matching import PlayerMatcher
 from src.tracking import PlayerTracker
 from src.utils.setup_logging import setup_logging
 from src.eval.evaluator import Evaluator
+import traceback
+import sys
+sys.path.append(str(Path(__file__).parent.parent))
+
+from src.eval.visualization import MOTVisualizer
+from src.utils import annotate_tracks
 
 # === Assignment Option Selection ===
 # Set these variables to switch between assignment options:
@@ -120,7 +126,7 @@ def main():
             for i, feat in enumerate(feats1):
                 if 'center' in feat:
                     center_val = feat['center']
-                    logger.info(f"Frame {frame_idx}, Feature {i} center: {center_val}, type={type(center_val)}, dtype={getattr(center_val, 'dtype', None)}")
+                    logger.info(f"Frame {frame_idx}, Feature {i} center: {center_val}")
                     # Check if center is a string or has string dtype
                     if isinstance(center_val, str) or (hasattr(center_val, 'dtype') and center_val.dtype.kind == 'U'):
                         logger.error(f"Frame {frame_idx}, Feature {i} has string center: {center_val}. Converting to float32 array.")
@@ -152,6 +158,7 @@ def main():
                 tracks = tracker.update(feats1)
             except Exception as e:
                 logger.error(f"Tracking failed on frame {frame_idx}: {e}")
+                traceback.print_exc()
                 tracks = []
             logger.info(f"Frame {frame_idx}: Active tracks: {[t['track_id'] for t in tracks]}")
             # Evaluation
@@ -177,6 +184,19 @@ def main():
     # Evaluation summary and save
     summary = evaluator.summarize()
     evaluator.save()
+    
+    # Print comprehensive MOT metrics
+    evaluator.print_mot_summary()
+    
+    # Create visualizations
+    visualizer = MOTVisualizer("experiments")
+    mot_metrics = evaluator.get_mot_metrics()
+    visualizer.create_comprehensive_report(
+        frame_metrics=evaluator.metrics,
+        summary_metrics=mot_metrics,
+        tracks=evaluator.mot_metrics.tracks
+    )
+    
     logger.info(f"Final evaluation summary: {summary}")
 
 if __name__ == "__main__":
