@@ -5,18 +5,20 @@ import logging
 import yaml
 from tqdm import tqdm
 import torch
+import sys
+import traceback
+
+# Add the project root to the Python path
+sys.path.append(str(Path(__file__).parent.parent))
+
 from src.detection import PlayerDetector
 from src.features import PlayerFeatureExtractor
 from src.matching import PlayerMatcher
 from src.tracking import PlayerTracker
 from src.utils.setup_logging import setup_logging
 from src.eval.evaluator import Evaluator
-import traceback
-import sys
-sys.path.append(str(Path(__file__).parent.parent))
-
+from src.eval.ground_truth_loader import GroundTruthLoader
 from src.eval.visualization import MOTVisualizer
-from src.utils import annotate_tracks
 
 # === Assignment Option Selection ===
 # Set these variables to switch between assignment options:
@@ -55,6 +57,9 @@ def main():
     matcher = PlayerMatcher(config_path)
     tracker = PlayerTracker(config_path)
     evaluator = Evaluator()
+    
+    # Initialize ground truth loader
+    gt_loader = GroundTruthLoader("annotations/comprehensive_ground_truth.txt", format_type="auto")
 
     if USE_CROSS_CAMERA:
         cap1 = cv2.VideoCapture(str(video_path_cam1))
@@ -161,8 +166,10 @@ def main():
                 traceback.print_exc()
                 tracks = []
             logger.info(f"Frame {frame_idx}: Active tracks: {[t['track_id'] for t in tracks]}")
+            # Get ground truth for this frame
+            gt_tracks = gt_loader.get_annotations_for_frame(frame_idx)
             # Evaluation
-            evaluator.update(frame_idx, tracks)
+            evaluator.update(frame_idx, tracks, gt_tracks)
             # Annotate and save
             annotated1 = annotate_tracks(frame1, feats1, tracks, color=(0, 255, 0))
             out_path1 = output_dir / f"cam1_{frame_idx:05d}.jpg"

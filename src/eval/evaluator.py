@@ -25,20 +25,21 @@ class Evaluator:
         # Initialize comprehensive MOT metrics
         self.mot_metrics = MOTMetrics("experiments")
 
-    def update(self, frame_idx: int, tracks: List[Dict[str, Any]], gt_ids: Optional[List[int]] = None):
+    def update(self, frame_idx: int, tracks: List[Dict[str, Any]], gt_tracks: Optional[List[Dict[str, Any]]] = None):
         """
         Update metrics for a frame.
         Args:
             frame_idx (int): Frame number
             tracks (List[Dict]): List of track dicts (must include 'track_id')
-            gt_ids (Optional[List[int]]): List of ground-truth IDs (if available)
+            gt_tracks (Optional[List[Dict]]): List of ground-truth track dicts (if available)
         """
         t0 = time.time()
         track_ids = [t['track_id'] for t in tracks]
         
         # ID switches (if ground truth provided)
         id_switch = 0
-        if gt_ids is not None:
+        if gt_tracks is not None:
+            gt_ids = [gt['track_id'] for gt in gt_tracks]
             for tid, gid in zip(track_ids, gt_ids):
                 if tid in self.prev_id_assignments and self.prev_id_assignments[tid] != gid:
                     id_switch += 1
@@ -47,8 +48,8 @@ class Evaluator:
         self.total_tracks += len(track_ids)
         
         # False positives/negatives (if ground truth provided)
-        fp = max(0, len(track_ids) - (len(gt_ids) if gt_ids else 0))
-        fn = max(0, (len(gt_ids) if gt_ids else 0) - len(track_ids))
+        fp = max(0, len(track_ids) - (len(gt_tracks) if gt_tracks else 0))
+        fn = max(0, (len(gt_tracks) if gt_tracks else 0) - len(track_ids))
         self.false_positives += fp
         self.false_negatives += fn
         
@@ -63,10 +64,10 @@ class Evaluator:
             'frame_time': t1 - t0
         })
         
-        # Update MOT metrics
-        self.mot_metrics.update_from_tracks(frame_idx, tracks)
+        # Update MOT metrics with ground truth
+        self.mot_metrics.update_from_tracks(frame_idx, tracks, gt_tracks)
         
-        self.logger.info(f"Frame {frame_idx}: tracks={len(track_ids)}, id_switches={id_switch}, fp={fp}, fn={fn}, time={t1-t0:.3f}s")
+        self.logger.info(f"Frame {frame_idx}: tracks={len(track_ids)}, gt={len(gt_tracks) if gt_tracks else 0}, id_switches={id_switch}, fp={fp}, fn={fn}, time={t1-t0:.3f}s")
 
     def summarize(self):
         total_frames = len(self.metrics)

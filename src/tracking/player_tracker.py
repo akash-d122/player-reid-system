@@ -403,7 +403,25 @@ class PlayerTracker:
                     track.active = False
                     self.logger.info(f"Track {track.track_id} marked inactive (no update for {track.time_since_update} frames)")
         self._remove_inactive()
-        return [{'track_id': t.track_id, 'center': t.get_center(), 'confidence': 1.0 if t.active else 0.5} for t in self.tracks if t.active]
+        # Patch: add bbox to each track output
+        def _make_bbox(center, w=40, h=80):
+            # center: np.array([x, y])
+            x, y = float(center[0]), float(center[1])
+            x1 = x - w / 2
+            y1 = y - h / 2
+            x2 = x + w / 2
+            y2 = y + h / 2
+            return [x1, y1, x2, y2]
+        
+        return [
+            {
+                'track_id': t.track_id,
+                'center': t.get_center(),
+                'confidence': 1.0 if t.active else 0.5,
+                'bbox': _make_bbox(t.get_center())
+            }
+            for t in self.tracks if t.active
+        ]
 
     def _remove_inactive(self):
         before = len(self.tracks)

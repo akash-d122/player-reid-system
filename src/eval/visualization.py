@@ -226,7 +226,137 @@ class MOTVisualizer:
         if tracks:
             self.plot_track_lifetimes(tracks)
         
+        # Create enhanced comprehensive report
+        self._create_enhanced_report(frame_metrics, summary_metrics, tracks)
+        
         print(f"Visualization report saved to {self.output_dir}")
+    
+    def _create_enhanced_report(self, frame_metrics: List[Dict], summary_metrics: Dict, tracks: List = None):
+        """Create an enhanced comprehensive visualization report."""
+        fig, axes = plt.subplots(2, 3, figsize=(18, 12))
+        fig.suptitle('Player Re-Identification Performance Report', fontsize=16, fontweight='bold')
+        
+        # 1. Tracks over time with ground truth comparison
+        frames = [m['frame'] for m in frame_metrics]
+        num_tracks = [m['num_tracks'] for m in frame_metrics]
+        num_gt = [m.get('num_gt', 0) for m in frame_metrics]
+        
+        axes[0, 0].plot(frames, num_tracks, 'b-', linewidth=2, alpha=0.7, label='Detected Tracks')
+        if any(num_gt):  # Only plot if we have ground truth
+            axes[0, 0].plot(frames, num_gt, 'r--', linewidth=2, alpha=0.7, label='Ground Truth')
+        axes[0, 0].set_title('Number of Tracks Over Time')
+        axes[0, 0].set_xlabel('Frame')
+        axes[0, 0].set_ylabel('Number of Tracks')
+        axes[0, 0].legend()
+        axes[0, 0].grid(True, alpha=0.3)
+        
+        # 2. Performance metrics with color coding
+        metrics_names = ['MOTA', 'MOTP', 'IDF1', 'Precision', 'Recall', 'F1']
+        metrics_values = [summary_metrics.get(name, 0) for name in metrics_names]
+        
+        # Color coding based on performance
+        colors = []
+        for value in metrics_values:
+            if value >= 0.8:
+                colors.append('#2E8B57')  # Sea Green (excellent)
+            elif value >= 0.6:
+                colors.append('#FFD700')  # Gold (good)
+            elif value >= 0.4:
+                colors.append('#FF8C00')  # Dark Orange (fair)
+            else:
+                colors.append('#DC143C')  # Crimson (poor)
+        
+        bars = axes[0, 1].bar(metrics_names, metrics_values, color=colors)
+        axes[0, 1].set_title('MOT Metrics Summary')
+        axes[0, 1].set_ylabel('Score')
+        axes[0, 1].tick_params(axis='x', rotation=45)
+        axes[0, 1].set_ylim(0, 1.1)
+        
+        # Add value labels on bars
+        for bar, value in zip(bars, metrics_values):
+            height = bar.get_height()
+            axes[0, 1].text(bar.get_x() + bar.get_width()/2., height + 0.01,
+                           f'{value:.3f}', ha='center', va='bottom', fontweight='bold')
+        
+        # 3. Error analysis with improved visualization
+        error_metrics = ['Num_Switches', 'Num_False_Positives', 'Num_Misses']
+        error_values = [summary_metrics.get(name, 0) for name in error_metrics]
+        error_labels = ['ID Switches', 'False Positives', 'Misses']
+        
+        if sum(error_values) > 0:
+            axes[0, 2].pie(error_values, labels=error_labels, autopct='%1.1f%%', startangle=90,
+                          colors=['#FF6B6B', '#4ECDC4', '#45B7D1'])
+        else:
+            axes[0, 2].text(0.5, 0.5, 'No Errors\nDetected', ha='center', va='center', 
+                           transform=axes[0, 2].transAxes, fontsize=14, fontweight='bold')
+        axes[0, 2].set_title('Error Distribution')
+        
+        # 4. Frame processing time with moving average
+        frame_times = [m.get('frame_time', 0) for m in frame_metrics]
+        axes[1, 0].plot(frames, frame_times, 'g-', linewidth=1, alpha=0.5, label='Raw Time')
+        
+        # Calculate moving average
+        window_size = min(10, len(frame_times))
+        if window_size > 0:
+            moving_avg = np.convolve(frame_times, np.ones(window_size)/window_size, mode='valid')
+            axes[1, 0].plot(frames[window_size-1:], moving_avg, 'g-', linewidth=2, label=f'{window_size}-frame Avg')
+        
+        axes[1, 0].set_title('Frame Processing Time')
+        axes[1, 0].set_xlabel('Frame')
+        axes[1, 0].set_ylabel('Time (seconds)')
+        axes[1, 0].legend()
+        axes[1, 0].grid(True, alpha=0.3)
+        
+        # 5. Cumulative metrics with improved visualization
+        cumulative_matches = np.cumsum([m.get('matches', 0) for m in frame_metrics])
+        cumulative_fp = np.cumsum([m.get('false_positives', 0) for m in frame_metrics])
+        cumulative_fn = np.cumsum([m.get('misses', 0) for m in frame_metrics])
+        
+        axes[1, 1].plot(frames, cumulative_matches, 'g-', label='Matches', linewidth=2)
+        axes[1, 1].plot(frames, cumulative_fp, 'r-', label='False Positives', linewidth=2)
+        axes[1, 1].plot(frames, cumulative_fn, 'b-', label='Misses', linewidth=2)
+        axes[1, 1].set_title('Cumulative Metrics Over Time')
+        axes[1, 1].set_xlabel('Frame')
+        axes[1, 1].set_ylabel('Count')
+        axes[1, 1].legend()
+        axes[1, 1].grid(True, alpha=0.3)
+        
+        # 6. Performance summary table with improved formatting
+        summary_data = [
+            ['Total Frames', f"{summary_metrics.get('Total_Frames', 0):,}"],
+            ['Total Tracks', f"{summary_metrics.get('Total_Tracks', 0):,}"],
+            ['Total GT', f"{summary_metrics.get('Total_GT', 0):,}"],
+            ['FPS', f"{summary_metrics.get('FPS', 0):.2f}"],
+            ['Mostly Tracked', f"{summary_metrics.get('Mostly_Tracked', 0):,}"],
+            ['Mostly Lost', f"{summary_metrics.get('Mostly_Lost', 0):,}"],
+            ['Partially Tracked', f"{summary_metrics.get('Partially_Tracked', 0):,}"]
+        ]
+        
+        table = axes[1, 2].table(cellText=summary_data, colLabels=['Metric', 'Value'], 
+                                cellLoc='center', loc='center')
+        table.auto_set_font_size(False)
+        table.set_fontsize(10)
+        table.scale(1, 2)
+        
+        # Color code the table cells
+        for i in range(len(summary_data)):
+            if 'FPS' in summary_data[i][0]:
+                fps_val = float(summary_data[i][1])
+                if fps_val >= 25:
+                    table[(i+1, 0)].set_facecolor('#90EE90')  # Light green
+                elif fps_val >= 15:
+                    table[(i+1, 0)].set_facecolor('#FFD700')  # Gold
+                else:
+                    table[(i+1, 0)].set_facecolor('#FFB6C1')  # Light red
+        
+        axes[1, 2].set_title('Performance Summary')
+        axes[1, 2].axis('off')
+        
+        plt.tight_layout()
+        plt.savefig(f'{self.output_dir}/enhanced_comprehensive_report.png', dpi=300, bbox_inches='tight')
+        plt.close()
+        
+        self.logger.info(f"Enhanced comprehensive report saved to {self.output_dir}/enhanced_comprehensive_report.png")
         
     def save_metrics_table(self, metrics: Dict[str, float], 
                           filename: str = "metrics_table.html"):

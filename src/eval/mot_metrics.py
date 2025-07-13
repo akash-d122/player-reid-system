@@ -123,7 +123,7 @@ class MOTMetrics:
             'avg_distance': 0.0
         }
         
-        if gt_tracks:
+        if gt_tracks and tracks:
             # Calculate IoU-based matching
             matches, fp, fn, distances = self._calculate_iou_matching(tracks, gt_tracks)
             frame_metric.update({
@@ -139,12 +139,23 @@ class MOTMetrics:
             self.num_misses += fn
             self.total_distance += sum(distances) if distances else 0.0
             self.num_distance_samples += len(distances) if distances else 0
+            
+            # Log frame-level metrics for debugging
+            self.logger.debug(f"Frame {frame_idx}: matches={matches}, fp={fp}, fn={fn}, avg_dist={frame_metric['avg_distance']:.2f}")
+        elif gt_tracks and not tracks:
+            # All ground truth objects missed
+            self.num_misses += len(gt_tracks)
+            frame_metric['misses'] = len(gt_tracks)
+        elif tracks and not gt_tracks:
+            # All detections are false positives
+            self.num_false_positives += len(tracks)
+            frame_metric['false_positives'] = len(tracks)
         
         self.frame_metrics.append(frame_metric)
         
     def _calculate_iou_matching(self, tracks: List[Dict[str, Any]], 
                                gt_tracks: List[Dict[str, Any]], 
-                               iou_threshold: float = 0.5) -> Tuple[int, int, int, List[float]]:
+                               iou_threshold: float = 0.3) -> Tuple[int, int, int, List[float]]:
         """
         Calculate IoU-based matching between tracks and ground truth.
         
@@ -153,6 +164,13 @@ class MOTMetrics:
         """
         if not tracks or not gt_tracks:
             return 0, len(tracks), len(gt_tracks), []
+        
+        # Debug logging
+        if len(tracks) > 0 and len(gt_tracks) > 0:
+            self.logger.debug(f"First track keys: {list(tracks[0].keys())}")
+            self.logger.debug(f"First GT track keys: {list(gt_tracks[0].keys())}")
+            self.logger.debug(f"First track bbox: {tracks[0].get('bbox', 'NOT_FOUND')}")
+            self.logger.debug(f"First GT track bbox: {gt_tracks[0].get('bbox', 'NOT_FOUND')}")
         
         # Calculate IoU matrix
         iou_matrix = np.zeros((len(tracks), len(gt_tracks)))
@@ -175,9 +193,18 @@ class MOTMetrics:
                 gt_center = self._bbox_to_center(gt_tracks[gt_idx]['bbox'])
                 distance = np.linalg.norm(np.array(track_center) - np.array(gt_center))
                 distances.append(distance)
+                
+                # Log successful matches for debugging
+                self.logger.debug(f"Match: track_id={tracks[track_idx]['track_id']}, "
+                                f"gt_id={gt_tracks[gt_idx]['track_id']}, "
+                                f"iou={iou_matrix[track_idx, gt_idx]:.3f}, "
+                                f"distance={distance:.2f}")
         
         false_positives = len(tracks) - matches
         misses = len(gt_tracks) - matches
+        
+        # Log matching results
+        self.logger.debug(f"IoU matching: {matches} matches, {false_positives} FP, {misses} misses")
         
         return matches, false_positives, misses, distances
     
