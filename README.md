@@ -71,10 +71,57 @@ python scripts/run_pipeline.py
    ```
 3. Annotated frames for both cameras and tracks will be saved to `experiments/annotated_pipeline_frames/`.
 
+## 🎨 Web Frontend (Streamlit)
+
+The system includes a modern web interface built with Streamlit for easy interaction and visualization.
+
+### Quick Start with Frontend
+
+1. **Install frontend dependencies:**
+   ```bash
+   pip install streamlit pandas plotly pyyaml numpy
+   ```
+
+2. **Launch the frontend:**
+   ```bash
+   python run_frontend.py
+   ```
+   Or run directly:
+   ```bash
+   streamlit run frontend/streamlit_app.py
+   ```
+
+3. **Open your browser** and go to: `http://localhost:8501`
+
+### Frontend Features
+
+- **📹 Video Upload & Processing**: Easy video upload with processing options
+- **📊 Real-time Results**: Live visualization of processing results and metrics
+- **🎯 Interactive Dashboard**: Beautiful dashboard with system overview
+- **⚙️ Configuration Management**: Easy configuration editing through the UI
+- **📈 Performance Analytics**: Comprehensive metrics and visualization
+
+### Frontend Navigation
+
+- **🏠 Dashboard**: System overview and quick start guide
+- **📹 Process Video**: Upload and process videos
+- **📊 View Results**: Analyze processing results and metrics
+- **⚙️ Settings**: Configure system parameters
+
+### Testing the Frontend
+
+Run the frontend test suite:
+```bash
+python test_frontend.py
+```
+
 ## Directory Structure
 
 - `src/` - Core modules (detection, features, matching, tracking, visualization, utils)
 - `configs/` - YAML config files for hyperparameters
 - `experiments/` - Results, metrics, plots
 - `docs/` - Architecture diagrams, writeups
-- `tests/` - Unit tests 
+- `tests/` - Unit tests
+- `frontend/` - Streamlit web interface
+- `run_frontend.py` - Frontend launcher script
+- `test_frontend.py` - Frontend test suite 
