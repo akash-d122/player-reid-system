@@ -21,7 +21,7 @@ class Evaluator:
         self.total_tracks = 0
         self.false_positives = 0
         self.false_negatives = 0
-        
+
         # Initialize comprehensive MOT metrics
         self.mot_metrics = MOTMetrics("experiments")
 
@@ -91,7 +91,7 @@ class Evaluator:
             writer.writeheader()
             for m in self.metrics:
                 writer.writerow(m)
-        self.logger.info(f"Saved metrics to {self.output_csv}")
+        self.logger.info(f"Saved metrics to {self.output_csv}") 
         
         # Save comprehensive MOT metrics
         mot_summary = self.mot_metrics.save_metrics("comprehensive_mot_metrics.csv")
